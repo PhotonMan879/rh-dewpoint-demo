@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BLE scan debug</title>
+<style>
+  body{font:14px/1.5 -apple-system,Segoe UI,Roboto,Arial,sans-serif;margin:0;background:#0e1116;color:#e6edf3}
+  header{padding:12px 16px;border-bottom:1px solid #2a323d}
+  h1{font-size:15px;margin:0} .sub{color:#8b949e;font-size:12px}
+  .wrap{padding:14px}
+  button{background:#1f6feb;border:0;color:#fff;padding:9px 14px;border-radius:6px;font-size:14px;cursor:pointer;margin:0 6px 8px 0}
+  button.sec{background:#21262d;border:1px solid #2a323d}
+  button:disabled{opacity:.5}
+  .counts{display:flex;gap:18px;flex-wrap:wrap;margin:8px 0;font-variant-numeric:tabular-nums}
+  .counts b{font-size:22px;display:block} .counts span{color:#8b949e;font-size:11px}
+  .counts .hot b{color:#3fb950}
+  pre{background:#0d1117;border:1px solid #2a323d;border-radius:8px;padding:10px;white-space:pre-wrap;word-break:break-word;font:12px/1.45 Consolas,monospace;height:55vh;overflow:auto}
+  .ok{color:#3fb950} .err{color:#f85149} .warn{color:#d29922} .dim{color:#8b949e}
+</style></head><body>
+<header>
+  <h1>BLE scan debug — raw advertisements</h1>
+  <div class="sub">Flag must be ON (chrome://flags or edge://flags &rarr; Experimental Web Platform features). Press the gadget buttons after starting.</div>
+</header>
+<div class="wrap">
+  <button id="all">Start scan (ACCEPT ALL)</button>
+  <button id="filt" class="sec">Start scan (Sensirion 0x06D5 only)</button>
+  <button id="stop" class="sec" disabled>Stop</button>
+  <button id="clear" class="sec">Clear</button>
+  <div class="counts">
+    <div><b id="cTotal">0</b><span>adv events</span></div>
+    <div><b id="cDev">0</b><span>distinct devices</span></div>
+    <div class="hot"><div><b id="cSens">0</b><span>Sensirion 0x06D5</span></div></div>
+    <div class="hot"><div><b id="cSht">0</b><span>SHT-named</span></div></div>
+  </div>
+  <pre id="log"></pre>
+</div>
+<script>
+var SENS=0x06D5, total=0, devs={}, sens=0, sht=0, scanObj=null;
+var L=document.getElementById('log');
+function log(m,c){ L.innerHTML+='<span class="'+(c||'')+'">'+m+'</span>\n'; L.scrollTop=L.scrollHeight; }
+function setC(id,v){ document.getElementById(id).textContent=v; }
+function hex(dv){ var s=[]; for(var i=0;i<dv.byteLength;i++){ var h=dv.getUint8(i).toString(16); s.push(h.length<2?'0'+h:h);} return s.join(' '); }
+function decode(dv){ if(!dv||dv.byteLength<8) return ''; var T=-45+175*dv.getUint16(4,true)/65535, RH=-6+125*dv.getUint16(6,true)/65535; return '  -> T='+T.toFixed(2)+'C RH='+RH.toFixed(2)+'%'; }
+function onAdv(ev){
+  total++; setC('cTotal',total);
+  var name=(ev.device&&ev.device.name)||ev.name||'';
+  var id=(ev.device&&ev.device.id)||name||('#'+total);
+  var isNew=!devs[id]; if(isNew){ devs[id]=1; setC('cDev',Object.keys(devs).length); }
+  var md=ev.manufacturerData, ids=[], sensDv=null;
+  if(md && md.forEach){ md.forEach(function(v,k){ ids.push('0x'+k.toString(16).toUpperCase()); if(k===SENS) sensDv=v; }); }
+  if(sensDv){ sens++; setC('cSens',sens); }
+  if(/sht/i.test(name)){ sht++; setC('cSht',sht); }
+  if(isNew || sensDv){
+    var line=(isNew?'NEW ':'    ')+'"'+(name||'(no name)')+'"  rssi='+(ev.rssi!=null?ev.rssi:'?')+'  mfg=['+(ids.join(',')||'-')+']';
+    var cls = sensDv?'ok':(/sht/i.test(name)?'warn':'dim');
+    log(line, cls);
+    if(sensDv) log('      0x06D5 = '+hex(sensDv)+decode(sensDv), 'ok');
+  }
+}
+async function start(acceptAll){
+  if(!navigator.bluetooth){ log('navigator.bluetooth missing — use Chrome/Edge','err'); return; }
+  if(typeof navigator.bluetooth.requestLEScan!=='function'){ log('requestLEScan MISSING — enable the Experimental Web Platform features flag and relaunch','err'); return; }
+  document.getElementById('all').disabled=true; document.getElementById('filt').disabled=true;
+  try{
+    navigator.bluetooth.addEventListener('advertisementreceived', onAdv);
+    var opts = acceptAll ? {acceptAllAdvertisements:true, keepRepeatedDevices:true}
+                         : {filters:[{manufacturerData:[{companyIdentifier:SENS}]}], keepRepeatedDevices:true};
+    log('requestLEScan('+(acceptAll?'ACCEPT ALL':'0x06D5 filter')+') ...','dim');
+    scanObj = await navigator.bluetooth.requestLEScan(opts);
+    document.getElementById('stop').disabled=false;
+    log('SCAN ACTIVE — now PRESS the gadget buttons. Watch the counters above.','ok');
+    log('secure='+window.isSecureContext+'  origin='+location.origin,'dim');
+  }catch(e){
+    navigator.bluetooth.removeEventListener('advertisementreceived', onAdv);
+    document.getElementById('all').disabled=false; document.getElementById('filt').disabled=false;
+    log(e.name+': '+e.message,'err');
+  }
+}
+document.getElementById('all').onclick=function(){ start(true); };
+document.getElementById('filt').onclick=function(){ start(false); };
+document.getElementById('stop').onclick=function(){ try{scanObj&&scanObj.stop();}catch(e){} try{navigator.bluetooth.removeEventListener('advertisementreceived',onAdv);}catch(e){} scanObj=null; document.getElementById('all').disabled=false; document.getElementById('filt').disabled=false; document.getElementById('stop').disabled=true; log('stopped','dim'); };
+document.getElementById('clear').onclick=function(){ L.innerHTML=''; total=0;devs={};sens=0;sht=0; setC('cTotal',0);setC('cDev',0);setC('cSens',0);setC('cSht',0); };
+log('Ready. Click "Start scan (ACCEPT ALL)" first, then press the gadget buttons.','dim');
+</script>
+</body></html>
