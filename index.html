@@ -130,15 +130,18 @@
 </header>
 <div class="wrap">
   <div class="ble-note" id="bleNote">
-    <b>Two steps to connect.</b>
-    (1) The gadgets allow only ONE Bluetooth connection at a time - close MyAmbience or turn off the
-    phone Bluetooth first.
-    (2) Click a Connect button, then <b>press the button on the gadget</b> right after the chooser opens
-    so it appears in the list, then select it. Use Chrome or Edge (Safari does not support Web Bluetooth).
-    &nbsp;&middot;&nbsp; SHT40 connects instantly. The SHT43 bonds on Windows and can take ~10-25 s the
-    first time (status shows "Windows is pairing ...") - just wait. If it ever times out, pair "SHT43 DB"
-    once in Windows Settings &gt; Bluetooth &amp; devices, then click Connect again.
+    <b>Live readings — one-time setup.</b>
+    This reads both gadgets from their BLE <b>broadcast</b> (no pairing, so the SHT43 works on Windows too).
+    (1) In Edge/Chrome enable <b>edge://flags/#enable-experimental-web-platform-features</b> once, then Relaunch.
+    (2) Close MyAmbience / turn off phone Bluetooth (a gadget stops broadcasting while another app holds it).
+    (3) Click <b>Start live (BLE scan)</b>, allow Bluetooth, then PRESS THE BUTTON on each gadget so it appears.
+    Use Chrome or Edge (Safari has no Web Bluetooth). Press a gadget button any time for faster updates.
     <span class="dismiss" id="dismissNote">x</span>
+  </div>
+  <div class="scanbar" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px;padding:12px 14px;background:var(--panel);border:1px solid var(--line);border-radius:10px">
+    <button class="primary" id="scanBtn">&#9654; Start live (BLE scan)</button>
+    <button id="scanStop" disabled>Stop</button>
+    <span class="status" id="scanStatus" style="margin:0">Manual mode — use the sliders/presets, or Start live to read both gadgets from their broadcast.</span>
   </div>
   <div class="toolbar">
     <div class="left">
@@ -174,11 +177,7 @@
         <span class="scale" id="scaleL">-</span>
         <svg id="bucketL" viewBox="0 0 260 240" width="240" height="240"></svg>
       </div>
-      <div class="controls">
-        <button class="primary" id="connL">Connect SHT43 (live BLE)</button>
-        <button id="disL" disabled>Disconnect</button>
-      </div>
-      <div class="status" id="statL">Manual mode. Click "Connect SHT43" for live readings, or use the sliders.</div>
+      <div class="status" id="statL">Manual mode. Use the sliders, or Start live (BLE scan) above.</div>
     </div>
     <div class="card" id="cardR">
       <h2>Right display - SHT4x Smart Gadget <span class="grade std">STANDARD . +/-1.8 % RH</span></h2>
@@ -196,11 +195,7 @@
         <span class="scale" id="scaleR">-</span>
         <svg id="bucketR" viewBox="0 0 260 240" width="240" height="240"></svg>
       </div>
-      <div class="controls">
-        <button class="primary" id="connR">Connect SHT4x (live BLE)</button>
-        <button id="disR" disabled>Disconnect</button>
-      </div>
-      <div class="status" id="statR">Manual mode. Click "Connect SHT4x" for live readings, or use the sliders.</div>
+      <div class="status" id="statR">Manual mode. Use the sliders, or Start live (BLE scan) above.</div>
     </div>
   </div>
   <div class="card compare">
@@ -488,122 +483,91 @@ function setStatus(side,text,cls){
   el.className='status'+(cls?' '+cls:'');
   el.textContent=text;
 }
-// Read T/RH over a GATT connection. SHT40 (nRF51822) connects cleanly. The SHT43
-// (STM32WB55) bonds at the Windows OS level; calling connect() while Windows is
-// still bonding throws "Connection already in progress". So we are patient: try
-// once, and if the OS is busy bonding we WAIT and poll device.gatt.connected
-// (instead of hammering connect()), then reuse the connection the moment it is up.
-async function connectGatt(device, side){
-  var DEADLINE = Date.now() + 25000;     // give Windows bonding up to 25 s
-  while(Date.now() < DEADLINE){
-    if(device.gatt.connected) return device.gatt;        // OS finished bonding - reuse
-    try{
-      return await device.gatt.connect();
-    }catch(e){
-      var m=(e&&e.message)||'';
-      if(!(e.name==='NetworkError' || /in progress|already/i.test(m))) throw e;
-      var secs = Math.round((Date.now()-(DEADLINE-25000))/1000);
-      setStatus(side,'Windows is pairing '+(device.name||'gadget')+' ... '+secs+'s (keep it in range; do NOT click again)');
-      // let the OS bond settle before trying connect() again - poll for ~3 s
-      for(var w=0; w<6 && !device.gatt.connected && Date.now()<DEADLINE; w++){
-        await new Promise(function(r){ setTimeout(r,500); });
-      }
-    }
-  }
-  if(device.gatt.connected) return device.gatt;
-  throw new Error('Windows could not finish pairing "'+(device.name||'the gadget')+'" in 25 s (a known Windows + SHT43 bonding quirk). Try ONCE: Windows Settings > Bluetooth & devices > Add device > pair "'+(device.name||'SHT43 DB')+'" there, then come back and click Connect. The SHT40 does not bond, so it never needs this.');
+// ---- Live BLE: read BOTH gadgets from their advertisement broadcast ----
+// No GATT connect, no pairing/bonding (which fails for the SHT43 on Windows).
+// Every Sensirion gadget broadcasts T/RH under mfg id 0x06D5:
+//   [0]=adv type [1]=sample type [2..3]=device id [4..5]=raw T (LE) [6..7]=raw RH (LE)
+// decoded with the datasheet conversion (eq.2 for T, eq.1 for RH).
+// Requires the Web Bluetooth Scanning API: enable
+//   edge://flags/#enable-experimental-web-platform-features  (one time per machine).
+function decodeSensirionAdv(dv){
+  if(!dv || dv.byteLength < 8) return null;
+  var sT = dv.getUint16(4, true), sRH = dv.getUint16(6, true);
+  var T  = -45 + 175 * sT  / 65535;
+  var RH = -6  + 125 * sRH / 65535;
+  if(RH < 0) RH = 0; else if(RH > 100) RH = 100;
+  if(!(isFinite(T) && T > -50 && T < 125)) return null;
+  return { T: T, RH: RH };
 }
-async function connectGadget(side){
-  if(!navigator.bluetooth){ setStatus(side,'Web Bluetooth not supported. Use Chrome or Edge on a laptop with Bluetooth.','err'); return; }
-  if(state[side].connecting) return;                       // ignore double-clicks while connecting
-  var connBtn=$(side==='L'?'connL':'connR'), disBtn=$(side==='L'?'disL':'disR');
-  var device=null;
-  state[side].connecting=true; connBtn.disabled=true;
+var scan = { obj:null, lock:{L:null,R:null}, seen:{L:false,R:false} };
+function setScan(text,cls){ var el=$('scanStatus'); el.className='status'+(cls?' '+cls:''); el.textContent=text; }
+function sideForName(name){
+  name=(name||'').toLowerCase();
+  if(name.indexOf('sht43')>=0) return 'L';                              // reference -> left
+  if(name.indexOf('sht40')>=0||name.indexOf('sht41')>=0||name.indexOf('sht45')>=0||name.indexOf('gadget')>=0||name.indexOf('humigadget')>=0) return 'R'; // standard -> right
+  return null;
+}
+function onAdvertisement(ev){
+  var name=(ev.device&&ev.device.name)||ev.name||'';
+  var side=sideForName(name);
+  if(!side) return;                                                     // unknown device class
+  var dv=ev.manufacturerData && ev.manufacturerData.get(SENSIRION_COMPANY_ID);
+  var d=decodeSensirionAdv(dv);
+  if(!d) return;
+  var id=(ev.device&&ev.device.id)||name;
+  if(scan.lock[side]===null) scan.lock[side]=id;                        // lock onto the first gadget seen for this side
+  if(scan.lock[side]!==id) return;                                      // ignore other gadgets of the same class
+  state[side].T=d.T; state[side].RH=d.RH; state[side].live=true; scan.seen[side]=true;
+  $(side==='L'?'tLv':'tRv').textContent=fmt(d.T,2);  $(side==='L'?'tL':'tR').value=d.T;
+  $(side==='L'?'rLv':'rRv').textContent=fmt(d.RH,2); $(side==='L'?'rL':'rR').value=d.RH;
+  setStatus(side,'Live (broadcast) - '+name+' . press the gadget button for faster updates','live');
+  render();
+}
+async function startScan(){
+  if(!navigator.bluetooth){ setScan('Web Bluetooth not available. Use Chrome or Edge (not Safari).','err'); return; }
+  if(typeof navigator.bluetooth.requestLEScan !== 'function'){
+    setScan('BLE scanning is off in this browser. Enable edge://flags/#enable-experimental-web-platform-features (one time), Relaunch, then try again.','err');
+    return;
+  }
+  $('scanBtn').disabled=true;
+  setScan('Starting scan - allow Bluetooth if asked, then PRESS THE BUTTON on each gadget ...');
   try{
-    setStatus(side,'Chooser open - now PRESS THE BUTTON on the gadget so it appears in the list, then select it.');
-    var filters = NAME_PREFIXES.map(function(p){ return {namePrefix:p}; });
-    filters.push({ manufacturerData:[{ companyIdentifier: SENSIRION_COMPANY_ID }] });
-    device = await navigator.bluetooth.requestDevice({
-      filters: filters,
-      optionalServices: [SHT4X_TEMP_SVC, SHT4X_HUM_SVC, SHT43_DEV_SVC]
+    navigator.bluetooth.addEventListener('advertisementreceived', onAdvertisement);
+    scan.obj = await navigator.bluetooth.requestLEScan({
+      filters:[{ manufacturerData:[{ companyIdentifier: SENSIRION_COMPANY_ID }] }],
+      keepRepeatedDevices:true
     });
-    setStatus(side,'Connecting to '+(device.name||'gadget')+'...');
-    var server = await connectGatt(device, side);
-    try{
-      var services = await server.getPrimaryServices();
-      console.log('[BLE] Connected to',device.name,device.id);
-      for(var i=0;i<services.length;i++){
-        console.log('  service',services[i].uuid);
-        try{ var chrs = await services[i].getCharacteristics(); for(var j=0;j<chrs.length;j++){ console.log('    chr',chrs[j].uuid,'props',JSON.stringify(chrs[j].properties)); } }catch(_){}
-      }
-    }catch(e){ console.warn('[BLE] service enumeration failed',e); }
-
-    // Services can be momentarily unavailable right after the bond on Windows - retry.
-    var tempChr=null, humChr=null, lastErr=null;
-    for(var a=0; a<5 && !tempChr; a++){
-      try{
-        var tSvc = await server.getPrimaryService(SHT4X_TEMP_SVC);
-        tempChr  = await tSvc.getCharacteristic(SHT4X_TEMP_CHR);
-        var hSvc = await server.getPrimaryService(SHT4X_HUM_SVC);
-        humChr   = await hSvc.getCharacteristic(SHT4X_HUM_CHR);
-      } catch(err){ lastErr=err; tempChr=null; await new Promise(function(r){ setTimeout(r,500); }); }
-    }
-    if(!tempChr){
-      var nm=(device.name||'').toLowerCase();
-      try{ device.gatt.disconnect(); }catch(_){}
-      if(nm.indexOf('sht43')>=0){
-        throw new Error('Connected, but the SHT43 services were not ready (Windows bonding). Click Connect again - it often works on the 2nd try.');
-      }
-      throw new Error('SHT4x T/RH services not found. Open DevTools (F12) Console to see what this gadget exposes. '+((lastErr&&lastErr.message)||''));
-    }
-    var onTemp=function(ev){
-      var v=ev.target.value.getFloat32(0,true);
-      if(isFinite(v)&&v>-50&&v<100){ state[side].T=v; $(side==='L'?'tLv':'tRv').textContent=fmt(v,2); $(side==='L'?'tL':'tR').value=v; render(); }
-    };
-    var onHum=function(ev){
-      var v=ev.target.value.getFloat32(0,true);
-      if(isFinite(v)&&v>=0&&v<=100){ state[side].RH=v; $(side==='L'?'rLv':'rRv').textContent=fmt(v,2); $(side==='L'?'rL':'rR').value=v; render(); }
-    };
-    await tempChr.startNotifications();
-    tempChr.addEventListener('characteristicvaluechanged',onTemp);
-    await humChr.startNotifications();
-    humChr.addEventListener('characteristicvaluechanged',onHum);
-    try{ onTemp({target:{value: await tempChr.readValue()}}); }catch(_){}
-    try{ onHum({target:{value: await humChr.readValue()}}); }catch(_){}
-    state[side].live=true; state[side].dev=device; state[side].connecting=false;
-    setStatus(side,'Live - '+(device.name||'gadget')+' streaming over BLE','live');
-    device.addEventListener('gattserverdisconnected',function(){
-      state[side].live=false; state[side].dev=null; state[side].connecting=false;
-      setStatus(side,'Disconnected.','err');
-      connBtn.disabled=false; disBtn.disabled=true;
-    });
-    connBtn.disabled=true; disBtn.disabled=false;
-  } catch(err){
-    state[side].connecting=false;
-    try{ if(device && device.gatt && device.gatt.connected) device.gatt.disconnect(); }catch(_){}
+    $('scanStop').disabled=false;
+    setScan('Scanning - press the button on each gadget to make it appear / update faster.','live');
+    setStatus('L','Waiting for SHT43 broadcast - press its button ...');
+    setStatus('R','Waiting for SHT40 broadcast - press its button ...');
+    setTimeout(function(){
+      if(!scan.obj) return;
+      if(!scan.seen.L) setStatus('L','No SHT43 broadcast yet - press its button; close MyAmbience / phone Bluetooth.','err');
+      if(!scan.seen.R) setStatus('R','No SHT40 broadcast yet - press its button; close MyAmbience / phone Bluetooth.','err');
+    }, 15000);
+  }catch(err){
+    try{ navigator.bluetooth.removeEventListener('advertisementreceived', onAdvertisement); }catch(_){}
+    $('scanBtn').disabled=false;
     var msg=err.message||String(err);
-    if(err.name==='NotFoundError' || /cancelled|cancel/i.test(msg)){
-      setStatus(side,'No gadget selected. Click Connect again and PRESS THE BUTTON on the gadget while the chooser is open - it advertises slowly and needs the press to appear.','err');
-    } else if(err.name==='SecurityError' || /permission|globally disabled/i.test(msg)){
-      setStatus(side,'Bluetooth blocked. Allow Edge/Chrome to use Bluetooth (Windows: Settings > Privacy > Bluetooth; macOS: System Settings > Privacy & Security > Bluetooth), then reload. '+msg,'err');
+    if(err.name==='SecurityError' || /permission|denied|blocked/i.test(msg)){
+      setScan('Bluetooth blocked. Allow Edge/Chrome to use Bluetooth (Windows Settings > Privacy > Bluetooth), then try again. '+msg,'err');
     } else {
-      setStatus(side,'Connect failed: '+msg,'err');
+      setScan('Scan failed: '+msg,'err');
     }
-    if(!state[side].live) connBtn.disabled=false;
   }
 }
-function disconnectGadget(side){
-  try{ if(state[side].abort) state[side].abort.abort(); }catch(_){}   // stop watching the broadcast
-  try{ var d=state[side].dev; if(d && d.gatt && d.gatt.connected) d.gatt.disconnect(); }catch(_){}
-  state[side].abort=null; state[side].live=false; state[side].dev=null; state[side].connecting=false;
-  setStatus(side,'Manual mode.');
-  $(side==='L'?'connL':'connR').disabled=false;
-  $(side==='L'?'disL':'disR').disabled=true;
+function stopScan(){
+  try{ if(scan.obj) scan.obj.stop(); }catch(_){}
+  try{ navigator.bluetooth.removeEventListener('advertisementreceived', onAdvertisement); }catch(_){}
+  scan.obj=null; scan.lock={L:null,R:null}; scan.seen={L:false,R:false};
+  state.L.live=false; state.R.live=false;
+  $('scanBtn').disabled=false; $('scanStop').disabled=true;
+  setScan('Stopped. Manual mode - use the sliders/presets, or Start live again.');
+  setStatus('L','Manual mode.'); setStatus('R','Manual mode.');
 }
-$('connL').addEventListener('click',function(){ connectGadget('L'); });
-$('connR').addEventListener('click',function(){ connectGadget('R'); });
-$('disL').addEventListener('click', function(){ disconnectGadget('L'); });
-$('disR').addEventListener('click', function(){ disconnectGadget('R'); });
+$('scanBtn').addEventListener('click', startScan);
+$('scanStop').addEventListener('click', stopScan);
 $('dismissNote').addEventListener('click',function(){ $('bleNote').classList.add('hidden'); });
 
 // ---- Live trend: dew-point convergence over time ----
