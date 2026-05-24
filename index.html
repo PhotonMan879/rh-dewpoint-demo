@@ -1,0 +1,664 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RH vs Dew Point - Sensirion SHT4x Demo</title>
+<style>
+  :root{
+    --bg:#0e1116; --panel:#161b22; --panel-2:#1c2330; --line:#2a323d;
+    --text:#e6edf3; --muted:#8b949e; --accent:#58a6ff;
+    --good:#3fb950; --warn:#d29922; --bad:#f85149;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif}
+  header{padding:14px 20px;border-bottom:1px solid var(--line);display:flex;align-items:baseline;gap:16px;flex-wrap:wrap}
+  header h1{margin:0;font-size:17px;font-weight:600}
+  header .sub{color:var(--muted);font-size:12px}
+  header .brand{margin-left:auto;color:var(--muted);font-size:12px}
+  .wrap{padding:18px;max-width:1400px;margin:0 auto}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+  @media (max-width:1000px){.grid{grid-template-columns:1fr}}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px}
+  .card h2{margin:0 0 4px;font-size:14px;font-weight:600;display:flex;align-items:center;gap:8px}
+  .card h2 .grade{font-size:10px;font-weight:600;padding:2px 6px;border-radius:3px;letter-spacing:.5px}
+  .grade.ref{background:#1f6feb33;color:#79c0ff;border:1px solid #1f6feb66}
+  .grade.std{background:#d2992233;color:#e3b341;border:1px solid #d2992266}
+  .card .meta{color:var(--muted);font-size:12px;margin-bottom:12px}
+  .row{display:grid;grid-template-columns:90px 1fr 80px;align-items:center;gap:10px;margin:8px 0}
+  .row label{color:var(--muted);font-size:12px}
+  .row input[type=range]{accent-color:var(--accent)}
+  .row .val{font-variant-numeric:tabular-nums;text-align:right;font-size:13px}
+  .readout{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:12px;padding:10px;background:var(--panel-2);border:1px solid var(--line);border-radius:8px}
+  .readout .cell{display:flex;flex-direction:column}
+  .readout .lbl{color:var(--muted);font-size:10px;text-transform:uppercase;letter-spacing:.5px}
+  .readout .num{font-size:18px;font-variant-numeric:tabular-nums;margin-top:2px}
+  .readout .unit{color:var(--muted);font-size:11px;margin-left:2px}
+  .bucketwrap{display:flex;justify-content:center;align-items:flex-end;height:280px;padding:8px 0;background:var(--panel-2);border:1px solid var(--line);border-radius:8px;margin-top:12px;position:relative}
+  .bucketwrap .caption{position:absolute;top:8px;left:10px;color:var(--muted);font-size:11px}
+  .bucketwrap .scale{position:absolute;right:10px;top:8px;color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums}
+  svg{display:block}
+  .controls{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+  button{background:#21262d;border:1px solid var(--line);color:var(--text);padding:6px 12px;border-radius:6px;font-size:12px;cursor:pointer}
+  button:hover{border-color:var(--accent);color:var(--accent)}
+  button.primary{background:#1f6feb;border-color:#1f6feb;color:#fff}
+  button.primary:hover{background:#388bfd;border-color:#388bfd;color:#fff}
+  button:disabled{opacity:.5;cursor:not-allowed}
+  .status{font-size:11px;color:var(--muted);margin-top:6px;min-height:14px}
+  .status.ok{color:var(--good)} .status.err{color:var(--bad)}
+  .status.live::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--good);margin-right:6px;animation:pulse 1.5s infinite}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.3}}
+  .compare{margin-top:18px}
+  .compare .head{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px}
+  .compare h2{font-size:14px;margin:0}
+  .compare .tag{color:var(--muted);font-size:12px}
+  .gauge{position:relative;height:78px;background:var(--panel-2);border:1px solid var(--line);border-radius:6px;margin:6px 0}
+  .gauge .track{position:absolute;left:14px;right:14px;top:50%;height:3px;margin-top:-1.5px;background:#30363d;border-radius:2px}
+  .gauge .band{position:absolute;top:50%;height:22px;margin-top:-11px;border-radius:3px}
+  .gauge .band.max{background:#3fb9501c;border:1px solid #3fb95038}
+  .gauge .band.typ{background:#3fb95033;border:1px solid #3fb95066}
+  .gauge .band.combo{background:transparent;border:1px dashed #8b949e66}
+  .gauge .bandcap{position:absolute;top:4px;font-size:9px;color:#56d364;transform:translateX(-50%);white-space:nowrap;font-variant-numeric:tabular-nums}
+  .gauge .axis{position:absolute;bottom:3px;left:14px;right:14px;display:flex;justify-content:space-between;color:var(--muted);font-size:9px;font-variant-numeric:tabular-nums}
+  .gauge .mk{position:absolute;top:50%;height:26px;margin-top:-13px;width:2px;border-radius:1px}
+  .gauge .mk .dot{position:absolute;left:50%;top:-3px;width:9px;height:9px;border-radius:50%;transform:translateX(-50%)}
+  .gauge .pill{position:absolute;font-size:10px;font-variant-numeric:tabular-nums;padding:1px 6px;border-radius:9px;white-space:nowrap;transform:translateX(-50%);background:#0d1117dd;border:1px solid currentColor}
+  .gauge .pill.up{top:7px}
+  .gauge .pill.down{bottom:17px}
+  .gaugelegend{display:flex;gap:16px;flex-wrap:wrap;align-items:center;font-size:11px;color:var(--muted);margin:4px 0 8px}
+  .gaugelegend i.sw{display:inline-block;width:11px;height:11px;border-radius:3px;vertical-align:-1px;margin-right:5px}
+  .gaugelegend i.sw.dotmk{border-radius:50%}
+  .gaugelegend i.sw.band-typ{background:#3fb95033;border:1px solid #3fb95066}
+  .gaugelegend i.sw.band-max{background:#3fb9501c;border:1px solid #3fb95038}
+  .gaugelegend i.sw.band-combo{background:transparent;border:1px dashed #8b949e88}
+  .summary{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:10px}
+  .summary .box{padding:10px;background:var(--panel-2);border:1px solid var(--line);border-radius:6px}
+  .summary .box .lbl{color:var(--muted);font-size:10px;text-transform:uppercase;letter-spacing:.5px}
+  .summary .box .num{font-size:20px;font-variant-numeric:tabular-nums;margin-top:4px}
+  .summary .box .hint{color:var(--muted);font-size:11px;margin-top:2px}
+  .summary .box.good .num{color:var(--good)}
+  .summary .box.warn .num{color:var(--warn)}
+  .summary .box.bad .num{color:var(--bad)}
+  .explainer{margin-top:18px;padding:14px;background:var(--panel);border:1px solid var(--line);border-radius:10px;color:var(--muted);font-size:12.5px;line-height:1.6}
+  .explainer b{color:var(--text);font-weight:600}
+  .explainer code{background:#0d1117;padding:1px 6px;border-radius:3px;color:#79c0ff;font-family:Consolas,monospace;font-size:12px}
+  .presets{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+  .presets .chip{font-size:11px;padding:4px 10px;background:var(--panel-2);border:1px solid var(--line);border-radius:14px;cursor:pointer;color:var(--muted)}
+  .presets .chip:hover{border-color:var(--accent);color:var(--accent)}
+  .toolbar{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid var(--line)}
+  .toolbar .left,.toolbar .right{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .toolbar .mode{font-size:12px;color:var(--muted)}
+  .toolbar select{background:var(--panel-2);border:1px solid var(--line);color:var(--text);padding:5px 8px;border-radius:5px;font-size:12px}
+  .footer{margin-top:18px;color:var(--muted);font-size:11px;text-align:center}
+  .formula{font-family:Consolas,monospace;font-size:12px;color:#79c0ff;background:#0d1117;padding:8px 10px;border-radius:5px;margin:8px 0;display:inline-block}
+  /* real-math typesetting via native MathML (offline, no library) */
+  .mathblock{margin:12px 0 2px}
+  .matheq{display:flex;align-items:center;flex-wrap:wrap;gap:14px;margin:16px 0}
+  .matheq .tag{font-size:11px;color:var(--muted);min-width:210px}
+  .matheq math{font-size:1.34rem;color:var(--text)}
+  .matheq math mtext{font-family:-apple-system,Segoe UI,Roboto,sans-serif;font-size:.8rem;color:var(--muted)}
+  .verdict{display:flex;align-items:flex-start;gap:10px;padding:12px 14px;border-radius:8px;margin:2px 0 12px;font-size:13.5px;line-height:1.5;border:1px solid var(--line);background:var(--panel-2)}
+  .verdict .badge{flex:0 0 auto;font-weight:700;font-size:11px;letter-spacing:.6px;padding:4px 9px;border-radius:4px;white-space:nowrap;margin-top:1px}
+  .verdict.good{border-color:#3fb95066;background:#3fb9501a}
+  .verdict.good .badge{background:#3fb95033;color:#56d364;border:1px solid #3fb95066}
+  .verdict.warn{border-color:#d2992266;background:#d299221a}
+  .verdict.warn .badge{background:#d2992233;color:#e3b341;border:1px solid #d2992266}
+  .verdict.bad{border-color:#f8514966;background:#f851491a}
+  .verdict.bad .badge{background:#f8514933;color:#ff7b72;border:1px solid #f8514966}
+  .verdict.info{border-color:#1f6feb66;background:#1f6feb1a}
+  .verdict.info .badge{background:#1f6feb33;color:#79c0ff;border:1px solid #1f6feb66}
+  .verdict .vtext b{color:var(--text)}
+  .trend .head .tag{display:flex;align-items:center;gap:10px}
+  button.mini{font-size:10px;padding:2px 9px}
+  .trendwrap{margin-top:10px;background:var(--panel-2);border:1px solid var(--line);border-radius:8px;padding:6px 4px}
+  #trendSvg{display:block;width:100%;height:200px}
+  .trendstats{margin-top:8px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+  .trendstats b{color:var(--text)}
+  .trendstats .sw{display:inline-block;width:10px;height:2px;vertical-align:3px;margin-right:3px}
+  .ble-note{margin-bottom:12px;padding:10px 36px 10px 14px;background:#3b2e15;border:1px solid #d2992266;border-left:3px solid #d29922;border-radius:6px;color:#e3b341;font-size:12.5px;line-height:1.55;position:relative}
+  .ble-note b{color:#fff;font-weight:600}
+  .ble-note .dismiss{position:absolute;right:10px;top:6px;cursor:pointer;color:#8b949e;font-size:18px;line-height:1}
+  .ble-note .dismiss:hover{color:#fff}
+  .ble-note.hidden{display:none}
+</style>
+</head>
+<body>
+<header>
+  <h1>RH vs Dew Point - sensor agreement demo</h1>
+  <span class="sub">SHT43 reference vs SHT4x standard . Macnica Cytech Thailand</span>
+  <span class="brand">Sensirion linecard</span>
+</header>
+<div class="wrap">
+  <div class="ble-note" id="bleNote">
+    <b>Two steps to connect.</b>
+    (1) The gadgets allow only ONE Bluetooth connection at a time - close MyAmbience or turn off the
+    phone Bluetooth first.
+    (2) Click a Connect button, then <b>press the button on the gadget</b> right after the chooser opens
+    so it appears in the list, then select it. Use Chrome or Edge (Safari does not support Web Bluetooth).
+    &nbsp;&middot;&nbsp; SHT40 connects instantly. The SHT43 bonds on Windows and can take ~10-25 s the
+    first time (status shows "Windows is pairing ...") - just wait. If it ever times out, pair "SHT43 DB"
+    once in Windows Settings &gt; Bluetooth &amp; devices, then click Connect again.
+    <span class="dismiss" id="dismissNote">x</span>
+  </div>
+  <div class="toolbar">
+    <div class="left">
+      <span class="mode">Quick presets:</span>
+      <div class="presets">
+        <span class="chip" data-preset="initial">Initial (T not matched)</span>
+        <span class="chip" data-preset="equilibrated">After equilibration</span>
+        <span class="chip" data-preset="reset">Reset</span>
+      </div>
+    </div>
+    <div class="right">
+      <span class="mode">Spec window:</span>
+      <select id="tolMode">
+        <option value="auto" selected>Show (SHT40 &plusmn;1.8 / &plusmn;3.5 %RH)</option>
+        <option value="off">Hide</option>
+      </select>
+    </div>
+  </div>
+  <div class="grid">
+    <div class="card" id="cardL">
+      <h2>Left display - SHT43 DemoBoard <span class="grade ref">REFERENCE . ISO/IEC 17025</span></h2>
+      <div class="meta">Individually calibrated per unit. Use this reading as ground truth.</div>
+      <div class="row"><label for="tL">Temperature</label><input type="range" id="tL" min="-10" max="60" step="0.01" value="27.75"><span class="val"><span id="tLv">27.75</span> &deg;C</span></div>
+      <div class="row"><label for="rL">RH</label><input type="range" id="rL" min="0" max="100" step="0.01" value="66.52"><span class="val"><span id="rLv">66.52</span> %</span></div>
+      <div class="readout">
+        <div class="cell"><span class="lbl">Dew point</span><span class="num" id="tdL">-</span></div>
+        <div class="cell"><span class="lbl">Vapor pressure e</span><span class="num" id="eL">-</span></div>
+        <div class="cell"><span class="lbl">Saturation es</span><span class="num" id="esL">-</span></div>
+        <div class="cell"><span class="lbl">Absolute humidity</span><span class="num" id="ahL">-</span></div>
+      </div>
+      <div class="bucketwrap">
+        <span class="caption">Bucket = es(T) . Water = e . Fill % = RH</span>
+        <span class="scale" id="scaleL">-</span>
+        <svg id="bucketL" viewBox="0 0 260 240" width="240" height="240"></svg>
+      </div>
+      <div class="controls">
+        <button class="primary" id="connL">Connect SHT43 (live BLE)</button>
+        <button id="disL" disabled>Disconnect</button>
+      </div>
+      <div class="status" id="statL">Manual mode. Click "Connect SHT43" for live readings, or use the sliders.</div>
+    </div>
+    <div class="card" id="cardR">
+      <h2>Right display - SHT4x Smart Gadget <span class="grade std">STANDARD . +/-1.8 % RH</span></h2>
+      <div class="meta">Batch-calibrated. Spec: +/-1.8 %RH typ, +/-0.2 &deg;C typ.</div>
+      <div class="row"><label for="tR">Temperature</label><input type="range" id="tR" min="-10" max="60" step="0.01" value="27.33"><span class="val"><span id="tRv">27.33</span> &deg;C</span></div>
+      <div class="row"><label for="rR">RH</label><input type="range" id="rR" min="0" max="100" step="0.01" value="70.21"><span class="val"><span id="rRv">70.21</span> %</span></div>
+      <div class="readout">
+        <div class="cell"><span class="lbl">Dew point</span><span class="num" id="tdR">-</span></div>
+        <div class="cell"><span class="lbl">Vapor pressure e</span><span class="num" id="eR">-</span></div>
+        <div class="cell"><span class="lbl">Saturation es</span><span class="num" id="esR">-</span></div>
+        <div class="cell"><span class="lbl">Absolute humidity</span><span class="num" id="ahR">-</span></div>
+      </div>
+      <div class="bucketwrap">
+        <span class="caption">Bucket = es(T) . Water = e . Fill % = RH</span>
+        <span class="scale" id="scaleR">-</span>
+        <svg id="bucketR" viewBox="0 0 260 240" width="240" height="240"></svg>
+      </div>
+      <div class="controls">
+        <button class="primary" id="connR">Connect SHT4x (live BLE)</button>
+        <button id="disR" disabled>Disconnect</button>
+      </div>
+      <div class="status" id="statR">Manual mode. Click "Connect SHT4x" for live readings, or use the sliders.</div>
+    </div>
+  </div>
+  <div class="card compare">
+    <div class="head"><h2>Side-by-side comparison</h2><span class="tag">Left = SHT43 reference . Right = SHT4x standard</span></div>
+    <div class="verdict" id="verdict"><span class="badge">&middot;</span><span class="vtext">Connect both gadgets, or pick a preset, to see the verdict.</span></div>
+    <div class="gaugelegend">
+      <span><i class="sw dotmk" style="background:#79c0ff"></i>SHT43 reference</span>
+      <span><i class="sw dotmk" style="background:#e3b341"></i>SHT40 standard</span>
+      <span><i class="sw band-typ"></i>&plusmn;1.8 typ</span>
+      <span><i class="sw band-max"></i>&plusmn;3.5 max (SHT40 vs reference)</span>
+      <span><i class="sw band-combo"></i>&plusmn;4.95 combined (2 sensors)</span>
+      <span style="margin-left:auto;color:var(--muted)">Closer markers = closer agreement. Scale is zoomed in.</span>
+    </div>
+    <div style="font-size:11px;color:var(--muted);margin:8px 0 2px">Relative humidity (%) - the green window is the SHT40 spec around the reference. Inside it = normal.</div>
+    <div class="gauge" id="gaugeRH"></div>
+    <div style="font-size:11px;color:var(--muted);margin:12px 0 2px">Dew point (&deg;C) - the real moisture. When the two markers nearly touch, both sensors see the same air.</div>
+    <div class="gauge" id="gaugeTd"></div>
+    <div class="summary">
+      <div class="box" id="boxRH"><div class="lbl">What you see</div><div class="num">-</div><div class="hint">RH difference on the displays</div></div>
+      <div class="box" id="boxArtifact"><div class="lbl">From temperature only</div><div class="num">-</div><div class="hint">Vanishes if both are at the same T</div></div>
+      <div class="box" id="boxTdEq"><div class="lbl">True sensor difference</div><div class="num">-</div><div class="hint">What remains - the real variance</div></div>
+      <div class="box" id="boxTd"><div class="lbl">Dew point difference</div><div class="num">-</div><div class="hint">Near zero = same air, good sensors</div></div>
+    </div>
+  </div>
+  <div class="card trend">
+    <div class="head"><h2>Live trend - dew point convergence</h2><span class="tag">Place both sensors together and watch the two dew points meet<button id="trendClear" class="mini">Clear</button></span></div>
+    <div class="trendwrap"><svg id="trendSvg" width="100%" height="200" preserveAspectRatio="none"></svg></div>
+    <div class="trendstats" id="trendStats">Collecting data...</div>
+  </div>
+  <div class="explainer">
+    <b>Why two correct sensors read differently - and why that is normal.</b>
+    Relative humidity is not a direct measurement of moisture. It is a ratio: how much water is in the air, divided by the most the air
+    could hold at its current temperature - the saturation pressure <code>e<sub>s</sub>(T)</code>. That maximum rises about 6 % for every 1 &deg;C near room
+    temperature, so even a few tenths of a degree difference between two units shifts the RH reading by 1-2 %. Place two in-spec sensors in the
+    same air and their RH numbers will differ slightly. This is expected, not a defect.
+    <br><br>
+    <b>Dew point removes the temperature effect.</b> Dew point is the temperature at which the air would be saturated, so it depends only on the
+    actual water content (the vapour pressure <code>e</code>), not on each sensor's own temperature. When two sensors see the same air, their dew
+    points agree closely even while their RH readings differ. Convert that small leftover dew-point difference back to RH and you get the
+    <b>true sensor-to-sensor variance</b> - and it sits inside the part's datasheet tolerance.
+    <div class="mathblock">
+      <div class="matheq"><span class="tag">Saturation vapour pressure (Magnus)</span>
+        <math><mstyle displaystyle="true">
+          <msub><mi>e</mi><mi>s</mi></msub><mo>(</mo><mi>T</mi><mo>)</mo>
+          <mo>=</mo><mn>6.112</mn><mo>&#x22C5;</mo>
+          <msup><mi>e</mi><mfrac>
+            <mrow><mn>17.625</mn><mo>&#x22C5;</mo><mi>T</mi></mrow>
+            <mrow><mn>243.04</mn><mo>+</mo><mi>T</mi></mrow>
+          </mfrac></msup>
+          <mspace width="0.5em"/><mtext>hPa</mtext>
+        </mstyle></math>
+      </div>
+      <div class="matheq"><span class="tag">Actual vapour pressure</span>
+        <math><mstyle displaystyle="true">
+          <mi>e</mi><mo>=</mo>
+          <mfrac><mi>RH</mi><mn>100</mn></mfrac>
+          <mo>&#x22C5;</mo><msub><mi>e</mi><mi>s</mi></msub><mo>(</mo><mi>T</mi><mo>)</mo>
+        </mstyle></math>
+      </div>
+      <div class="matheq"><span class="tag">Dew point (inverse Magnus)</span>
+        <math><mstyle displaystyle="true">
+          <msub><mi>T</mi><mi>d</mi></msub><mo>=</mo>
+          <mfrac>
+            <mrow><mn>243.04</mn><mo>&#x22C5;</mo><mi>&#x3B3;</mi></mrow>
+            <mrow><mn>17.625</mn><mo>&#x2212;</mo><mi>&#x3B3;</mi></mrow>
+          </mfrac>
+          <mspace width="0.9em"/><mtext>where</mtext><mspace width="0.5em"/>
+          <mi>&#x3B3;</mi><mo>=</mo><mi>ln</mi><mo>(</mo>
+          <mfrac><mi>e</mi><mn>6.112</mn></mfrac>
+          <mo>)</mo>
+        </mstyle></math>
+      </div>
+    </div>
+  </div>
+  <div class="footer">
+    Tolerances per Sensirion SHT4x Datasheet v7.1 (March 2025): SHT40/41/43 RH accuracy &plusmn;1.8 %RH typ, &plusmn;3.5 %RH max in the 20-80 %RH band (Table 1; Fig. 2 / Fig. 4).
+    SHT43 individually calibrated per ISO/IEC 17025, 3-point, NIST-traceable - used here as the reference. Combined two-sensor window = RSS of both parts (&radic;(1.8&sup2;+1.8&sup2;) = 2.55, &radic;(3.5&sup2;+3.5&sup2;) = 4.95 %RH).
+    Conversion eqs. (1)-(3) per datasheet &sect;4.6; Magnus coefficients per Alduchov &amp; Eskridge (1996).
+    <br>Built for Sakdipong - Macnica Cytech Thailand - Sensirion linecard demo.
+  </div>
+</div>
+<script>
+var A=17.625, B=243.04, C0=6.112;
+// Datasheet tolerance used for the verdict. Adjust to the exact Sensirion
+// figures you want to assert to customers. SHT40/41 RH accuracy is typ +/-1.8 %RH;
+// SPEC_MAX is the wider maximum-tolerance window. The verdict compares the
+// TEMPERATURE-COMPENSATED true difference (not the raw displayed gap) to these.
+var SPEC_TYP = 1.8;   // %RH - typical accuracy of the standard part (SHT40/41), datasheet Table 1
+var SPEC_MAX = 3.5;   // %RH - maximum tolerance window (SHT40 Fig. 2, mid-RH range)
+// Combined window for TWO same-class parts (RSS), used when not treating SHT43 as a
+// perfect reference. sqrt(1.8^2+1.8^2)=2.55, sqrt(3.5^2+3.5^2)=4.95 %RH.
+var SPEC_COMBO_TYP = SPEC_TYP*Math.SQRT2;
+var SPEC_COMBO_MAX = SPEC_MAX*Math.SQRT2;
+function es(T){ return C0*Math.exp(A*T/(B+T)); }
+function vapPressure(T,RH){ return RH/100*es(T); }
+function dewPoint(T,RH){ var e=vapPressure(T,RH); if(e<=0) return -100; var ln=Math.log(e/C0); return (B*ln)/(A-ln); }
+function absHumidity(T,RH){ var e=vapPressure(T,RH)*100, Rv=461.5, Tk=T+273.15; return (e/(Rv*Tk))*1000; }
+function rhAtT(T1,RH1,T2){ return (vapPressure(T1,RH1)/es(T2))*100; }
+function rhFromTd(T,Td){ return (es(Td)/es(T))*100; }
+
+var state = { L:{T:27.75,RH:66.52,live:false,dev:null}, R:{T:27.33,RH:70.21,live:false,dev:null} };
+var PRESETS = {
+  initial:      { L:{T:27.75,RH:66.52}, R:{T:27.33,RH:70.21} },
+  equilibrated: { L:{T:26.97,RH:rhFromTd(26.97,19.35)}, R:{T:26.96,RH:rhFromTd(26.96,20.01)} },
+  reset:        { L:{T:25.00,RH:50.00}, R:{T:25.00,RH:50.00} }
+};
+function $(id){ return document.getElementById(id); }
+function fmt(n,d){ if(d===undefined) d=2; return (Math.round(n*Math.pow(10,d))/Math.pow(10,d)).toFixed(d); }
+
+function render(){
+  var L=state.L, R=state.R, TR=R.T;
+  $('tLv').textContent=fmt(L.T,2); $('rLv').textContent=fmt(L.RH,2);
+  $('tRv').textContent=fmt(R.T,2); $('rRv').textContent=fmt(R.RH,2);
+  var esL=es(L.T), eL=vapPressure(L.T,L.RH), tdL=dewPoint(L.T,L.RH), ahL=absHumidity(L.T,L.RH);
+  var esR=es(TR),  eR=vapPressure(TR,R.RH), tdR=dewPoint(TR,R.RH), ahR=absHumidity(TR,R.RH);
+  $('tdL').innerHTML = fmt(tdL,2)+'<span class="unit"> &deg;C</span>';
+  $('eL').innerHTML  = fmt(eL,2)+'<span class="unit"> hPa</span>';
+  $('esL').innerHTML = fmt(esL,2)+'<span class="unit"> hPa</span>';
+  $('ahL').innerHTML = fmt(ahL,2)+'<span class="unit"> g/m&sup3;</span>';
+  $('tdR').innerHTML = fmt(tdR,2)+'<span class="unit"> &deg;C</span>';
+  $('eR').innerHTML  = fmt(eR,2)+'<span class="unit"> hPa</span>';
+  $('esR').innerHTML = fmt(esR,2)+'<span class="unit"> hPa</span>';
+  $('ahR').innerHTML = fmt(ahR,2)+'<span class="unit"> g/m&sup3;</span>';
+  drawBucket('bucketL','scaleL',esL,eL,L.RH);
+  drawBucket('bucketR','scaleR',esR,eR,R.RH);
+  drawGauges(L,R,TR,tdL,tdR);
+  drawSummary(L.RH,R.RH,tdL,tdR);
+}
+
+function drawBucket(svgId,scaleId,esVal,eVal,rh){
+  var svg=$(svgId), maxES=100, Hmax=200, W=120;
+  var H=Math.max(20,(esVal/maxES)*Hmax), waterH=(eVal/esVal)*H;
+  var x0=(260-W)/2, y0=220-H, wy0=220-waterH, lean=8;
+  $(scaleId).textContent='es = '+fmt(esVal,1)+' hPa . e = '+fmt(eVal,1)+' hPa';
+  svg.innerHTML =
+    '<defs><linearGradient id="'+svgId+'-w" x1="0" x2="0" y1="0" y2="1">'+
+    '<stop offset="0%" stop-color="#388bfd"/><stop offset="100%" stop-color="#1f6feb"/></linearGradient></defs>'+
+    '<line x1="'+(x0-12)+'" x2="'+(x0+W+12)+'" y1="'+y0+'" y2="'+y0+'" stroke="#3fb95066" stroke-dasharray="3 3"/>'+
+    '<text x="'+(x0+W+16)+'" y="'+(y0+4)+'" font-size="10" fill="#3fb950" font-family="Consolas,monospace">100% RH</text>'+
+    '<rect x="'+(x0+2)+'" y="'+wy0+'" width="'+(W-4)+'" height="'+waterH+'" fill="url(#'+svgId+'-w)" opacity="0.92"/>'+
+    '<ellipse cx="'+(x0+W/2)+'" cy="'+wy0+'" rx="'+((W-4)/2)+'" ry="3" fill="#79c0ff" opacity="0.7"/>'+
+    '<path d="M '+(x0-lean)+' '+y0+' L '+x0+' '+y0+' L '+(x0+2)+' 220 L '+(x0+W-2)+' 220 L '+(x0+W)+' '+y0+' L '+(x0+W+lean)+' '+y0+'" fill="none" stroke="#8b949e" stroke-width="2.5" stroke-linejoin="round"/>'+
+    '<line x1="20" x2="240" y1="220" y2="220" stroke="#2a323d" stroke-width="2"/>'+
+    '<text x="'+(x0+W/2)+'" y="'+Math.min(wy0+18,215)+'" text-anchor="middle" font-size="14" font-weight="600" fill="#fff" font-family="Consolas,monospace">'+fmt(rh,1)+'%</text>';
+}
+
+function drawGauges(L,R,TR,tdL,tdR){
+  var showBands = $('tolMode').value!=='off';
+  // RH gauge: centre on the reference (SHT43 = L); show typ/max spec windows; zoom in.
+  var ref=L.RH;
+  var loR=Math.min(L.RH,R.RH,ref-SPEC_COMBO_MAX), hiR=Math.max(L.RH,R.RH,ref+SPEC_COMBO_MAX);
+  var padR=Math.max((hiR-loR)*0.18,0.6);
+  drawGauge('gaugeRH', loR-padR, hiR+padR, {
+    digits:1, suffix:'%',
+    bands: showBands ? [
+      {center:ref,half:SPEC_COMBO_MAX,cls:'combo'},
+      {center:ref,half:SPEC_MAX,cls:'max'},
+      {center:ref,half:SPEC_TYP,cls:'typ'}
+    ] : [],
+    markers:[
+      {value:L.RH,color:'#79c0ff',name:'SHT43',pos:'up'},
+      {value:R.RH,color:'#e3b341',name:'SHT40',pos:'down'}
+    ]
+  });
+  // Td gauge: zoom around the two dew points (no spec band - it is the agreement view).
+  var loT=Math.min(tdL,tdR), hiT=Math.max(tdL,tdR);
+  var padT=Math.max((hiT-loT)*0.7,0.7);
+  drawGauge('gaugeTd', loT-padT, hiT+padT, {
+    digits:2, suffix:'°',
+    bands:[],
+    markers:[
+      {value:tdL,color:'#79c0ff',name:'SHT43',pos:'up'},
+      {value:tdR,color:'#e3b341',name:'SHT40',pos:'down'}
+    ]
+  });
+}
+function drawGauge(id,vMin,vMax,opts){
+  var el=$(id); el.innerHTML='';
+  if(vMax-vMin<1e-6){ vMax=vMin+1; }
+  var W=el.clientWidth||600, padX=14, usable=W-padX*2;
+  var xOf=function(v){ return padX+((v-vMin)/(vMax-vMin))*usable; };
+  var clamp=function(x){ return Math.max(padX+24, Math.min(W-padX-24, x)); };
+  var track=document.createElement('div'); track.className='track'; el.appendChild(track);
+  (opts.bands||[]).forEach(function(b){       // widest first so the inner band sits on top
+    var left=xOf(b.center-b.half), right=xOf(b.center+b.half);
+    var d=document.createElement('div'); d.className='band '+b.cls;
+    d.style.left=left+'px'; d.style.width=Math.max(right-left,2)+'px';
+    el.appendChild(d);
+  });
+  var axis=document.createElement('div'); axis.className='axis';
+  [vMin,(vMin+vMax)/2,vMax].forEach(function(v){
+    var s=document.createElement('span'); s.textContent=v.toFixed(opts.digits); axis.appendChild(s);
+  });
+  el.appendChild(axis);
+  (opts.markers||[]).forEach(function(m){
+    var x=xOf(m.value);
+    var mk=document.createElement('div'); mk.className='mk';
+    mk.style.left=(x-1)+'px'; mk.style.background=m.color;
+    var dot=document.createElement('div'); dot.className='dot'; dot.style.background=m.color;
+    if(m.pos==='down'){ dot.style.top='auto'; dot.style.bottom='-3px'; }
+    mk.appendChild(dot); el.appendChild(mk);
+    var pill=document.createElement('div'); pill.className='pill '+m.pos;
+    pill.style.left=clamp(x)+'px'; pill.style.color=m.color;
+    pill.textContent=m.name+' '+fmt(m.value,opts.digits)+opts.suffix;
+    el.appendChild(pill);
+  });
+}
+function drawSummary(rhL,rhR,tdL,tdR){
+  var rhGap=rhL-rhR, tdGap=tdL-tdR, TR=state.R.T;
+  var rhEquivR=rhAtT(tdL,100,TR), rhEquivGap=rhEquivR-rhR;
+  var fromTemp=Math.abs(rhGap)-Math.abs(rhEquivGap); // part of the gap that is temperature only
+  var trueVar=Math.abs(rhEquivGap);
+  setBox('boxRH',fmt(rhGap,2),'%RH',classify(Math.abs(rhGap),1.5,3.0));
+  setBox('boxArtifact',(fromTemp>=0?'+':'')+fmt(fromTemp,2),'%RH',Math.abs(fromTemp)>0.5?'warn':'good');
+  setBox('boxTdEq',fmt(rhEquivGap,2),'%RH',classify(trueVar,SPEC_TYP,SPEC_MAX));
+  setBox('boxTd',fmt(tdGap,2),'C',classify(Math.abs(tdGap),0.5,1.0));
+  drawVerdict(Math.abs(rhGap),Math.abs(fromTemp),trueVar,Math.abs(tdGap));
+}
+function drawVerdict(shownGap,fromTemp,trueVar,dewGap){
+  var vEl=$('verdict'); if(!vEl) return;
+  var vTxt=vEl.querySelector('.vtext'), vBadge=vEl.querySelector('.badge');
+  vEl.classList.remove('good','warn','bad','info');
+  if(trueVar<=SPEC_TYP){
+    vEl.classList.add('good'); vBadge.textContent='NORMAL';
+    vTxt.innerHTML='The displays differ by <b>'+fmt(shownGap,1)+' %RH</b>, but <b>'+fmt(fromTemp,1)+' %RH</b> of that is only because the two units sit at slightly different temperatures. The true sensor-to-sensor difference is <b>'+fmt(trueVar,1)+' %RH</b> - inside the &plusmn;'+fmt(SPEC_TYP,1)+' %RH typical specification. Two correct sensors are not expected to read identically.';
+  } else if(trueVar<=SPEC_MAX){
+    vEl.classList.add('warn'); vBadge.textContent='WITHIN MAX';
+    vTxt.innerHTML='True sensor-to-sensor difference is <b>'+fmt(trueVar,1)+' %RH</b> - above the &plusmn;'+fmt(SPEC_TYP,1)+' typical but inside the SHT40 &plusmn;'+fmt(SPEC_MAX,1)+' %RH maximum window (judged against the calibrated reference). Normal; '+fmt(fromTemp,1)+' %RH of the shown gap is temperature alone.';
+  } else if(trueVar<=SPEC_COMBO_MAX){
+    vEl.classList.add('warn'); vBadge.textContent='WITHIN COMBINED';
+    vTxt.innerHTML='True difference <b>'+fmt(trueVar,1)+' %RH</b> - beyond the single-part window but inside the <b>combined two-sensor window</b> (&plusmn;'+fmt(SPEC_COMBO_MAX,1)+' %RH, since the reference is not perfect either). Dew points differ by '+fmt(dewGap,2)+' &deg;C - let both equilibrate in the same air before judging.';
+  } else {
+    vEl.classList.add('info'); vBadge.textContent='NOT SAME AIR YET';
+    vTxt.innerHTML='Dew points differ by <b>'+fmt(dewGap,2)+' &deg;C</b> &rarr; the two sensors are measuring <b>different moisture</b>, beyond any tolerance window. This almost always means they are not in the same equilibrated air yet - place them together and watch the dew points converge. If they still disagree once equilibrated, check for contamination or recondition with the heater.';
+  }
+}
+function setBox(id,num,unit,cls){
+  var box=$(id);
+  box.classList.remove('good','warn','bad');
+  if(cls) box.classList.add(cls);
+  box.querySelector('.num').innerHTML=num+' <span class="unit" style="font-size:11px;color:var(--muted)">'+unit+'</span>';
+}
+function classify(v,wAt,bAt){ if(v>=bAt) return 'bad'; if(v>=wAt) return 'warn'; return 'good'; }
+
+function bindRange(id,onChange){
+  $(id).addEventListener('input',function(e){ onChange(parseFloat(e.target.value)); render(); });
+}
+bindRange('tL', function(v){ if(!state.L.live) state.L.T=v; });
+bindRange('rL', function(v){ if(!state.L.live) state.L.RH=v; });
+bindRange('tR', function(v){ if(!state.R.live) state.R.T=v; });
+bindRange('rR', function(v){ if(!state.R.live) state.R.RH=v; });
+$('tolMode').addEventListener('change', render);
+document.querySelectorAll('.presets .chip').forEach(function(c){
+  c.addEventListener('click',function(){
+    if(state.L.live||state.R.live) return;
+    var p=PRESETS[c.dataset.preset];
+    Object.assign(state.L,p.L); Object.assign(state.R,p.R);
+    syncSliders(); render();
+  });
+});
+function syncSliders(){
+  $('tL').value=state.L.T; $('rL').value=state.L.RH;
+  $('tR').value=state.R.T; $('rR').value=state.R.RH;
+}
+
+// SHT3x/SHT4x Smart Gadget (nRF51822 firmware family)
+var SHT4X_TEMP_SVC='00002234-b38d-4985-720e-0f993a68ee41';
+var SHT4X_TEMP_CHR='00002235-b38d-4985-720e-0f993a68ee41';
+var SHT4X_HUM_SVC ='00001234-b38d-4985-720e-0f993a68ee41';
+var SHT4X_HUM_CHR ='00001235-b38d-4985-720e-0f993a68ee41';
+// SHT43 DemoBoard publicly known service
+var SHT43_DEV_SVC ='00008100-b38d-4985-720e-0f993a68ee41';
+// Sensirion company identifier - every gadget broadcasts this in its
+// advertisement (verified on the bench: SHT40 Gadgets and SHT43 DB all use it).
+// Matching on it makes a gadget appear in the chooser even when the OS does
+// not report its name in time.
+var SENSIRION_COMPANY_ID = 0x06D5;
+// Advertised local names confirmed on the bench: "SHT40 Gadget", "SHT43 DB".
+var NAME_PREFIXES = [
+  'SHT40 Gadget','SHT41 Gadget','SHT45 Gadget','SHT4x Gadget',
+  'SHT43 DB','SHT43 DemoBoard','Smart Humigadget','S'
+];
+function setStatus(side,text,cls){
+  var el=$(side==='L'?'statL':'statR');
+  el.className='status'+(cls?' '+cls:'');
+  el.textContent=text;
+}
+// Read T/RH over a GATT connection. SHT40 (nRF51822) connects cleanly. The SHT43
+// (STM32WB55) bonds at the Windows OS level; calling connect() while Windows is
+// still bonding throws "Connection already in progress". So we are patient: try
+// once, and if the OS is busy bonding we WAIT and poll device.gatt.connected
+// (instead of hammering connect()), then reuse the connection the moment it is up.
+async function connectGatt(device, side){
+  var DEADLINE = Date.now() + 25000;     // give Windows bonding up to 25 s
+  while(Date.now() < DEADLINE){
+    if(device.gatt.connected) return device.gatt;        // OS finished bonding - reuse
+    try{
+      return await device.gatt.connect();
+    }catch(e){
+      var m=(e&&e.message)||'';
+      if(!(e.name==='NetworkError' || /in progress|already/i.test(m))) throw e;
+      var secs = Math.round((Date.now()-(DEADLINE-25000))/1000);
+      setStatus(side,'Windows is pairing '+(device.name||'gadget')+' ... '+secs+'s (keep it in range; do NOT click again)');
+      // let the OS bond settle before trying connect() again - poll for ~3 s
+      for(var w=0; w<6 && !device.gatt.connected && Date.now()<DEADLINE; w++){
+        await new Promise(function(r){ setTimeout(r,500); });
+      }
+    }
+  }
+  if(device.gatt.connected) return device.gatt;
+  throw new Error('Windows could not finish pairing "'+(device.name||'the gadget')+'" in 25 s (a known Windows + SHT43 bonding quirk). Try ONCE: Windows Settings > Bluetooth & devices > Add device > pair "'+(device.name||'SHT43 DB')+'" there, then come back and click Connect. The SHT40 does not bond, so it never needs this.');
+}
+async function connectGadget(side){
+  if(!navigator.bluetooth){ setStatus(side,'Web Bluetooth not supported. Use Chrome or Edge on a laptop with Bluetooth.','err'); return; }
+  if(state[side].connecting) return;                       // ignore double-clicks while connecting
+  var connBtn=$(side==='L'?'connL':'connR'), disBtn=$(side==='L'?'disL':'disR');
+  var device=null;
+  state[side].connecting=true; connBtn.disabled=true;
+  try{
+    setStatus(side,'Chooser open - now PRESS THE BUTTON on the gadget so it appears in the list, then select it.');
+    var filters = NAME_PREFIXES.map(function(p){ return {namePrefix:p}; });
+    filters.push({ manufacturerData:[{ companyIdentifier: SENSIRION_COMPANY_ID }] });
+    device = await navigator.bluetooth.requestDevice({
+      filters: filters,
+      optionalServices: [SHT4X_TEMP_SVC, SHT4X_HUM_SVC, SHT43_DEV_SVC]
+    });
+    setStatus(side,'Connecting to '+(device.name||'gadget')+'...');
+    var server = await connectGatt(device, side);
+    try{
+      var services = await server.getPrimaryServices();
+      console.log('[BLE] Connected to',device.name,device.id);
+      for(var i=0;i<services.length;i++){
+        console.log('  service',services[i].uuid);
+        try{ var chrs = await services[i].getCharacteristics(); for(var j=0;j<chrs.length;j++){ console.log('    chr',chrs[j].uuid,'props',JSON.stringify(chrs[j].properties)); } }catch(_){}
+      }
+    }catch(e){ console.warn('[BLE] service enumeration failed',e); }
+
+    // Services can be momentarily unavailable right after the bond on Windows - retry.
+    var tempChr=null, humChr=null, lastErr=null;
+    for(var a=0; a<5 && !tempChr; a++){
+      try{
+        var tSvc = await server.getPrimaryService(SHT4X_TEMP_SVC);
+        tempChr  = await tSvc.getCharacteristic(SHT4X_TEMP_CHR);
+        var hSvc = await server.getPrimaryService(SHT4X_HUM_SVC);
+        humChr   = await hSvc.getCharacteristic(SHT4X_HUM_CHR);
+      } catch(err){ lastErr=err; tempChr=null; await new Promise(function(r){ setTimeout(r,500); }); }
+    }
+    if(!tempChr){
+      var nm=(device.name||'').toLowerCase();
+      try{ device.gatt.disconnect(); }catch(_){}
+      if(nm.indexOf('sht43')>=0){
+        throw new Error('Connected, but the SHT43 services were not ready (Windows bonding). Click Connect again - it often works on the 2nd try.');
+      }
+      throw new Error('SHT4x T/RH services not found. Open DevTools (F12) Console to see what this gadget exposes. '+((lastErr&&lastErr.message)||''));
+    }
+    var onTemp=function(ev){
+      var v=ev.target.value.getFloat32(0,true);
+      if(isFinite(v)&&v>-50&&v<100){ state[side].T=v; $(side==='L'?'tLv':'tRv').textContent=fmt(v,2); $(side==='L'?'tL':'tR').value=v; render(); }
+    };
+    var onHum=function(ev){
+      var v=ev.target.value.getFloat32(0,true);
+      if(isFinite(v)&&v>=0&&v<=100){ state[side].RH=v; $(side==='L'?'rLv':'rRv').textContent=fmt(v,2); $(side==='L'?'rL':'rR').value=v; render(); }
+    };
+    await tempChr.startNotifications();
+    tempChr.addEventListener('characteristicvaluechanged',onTemp);
+    await humChr.startNotifications();
+    humChr.addEventListener('characteristicvaluechanged',onHum);
+    try{ onTemp({target:{value: await tempChr.readValue()}}); }catch(_){}
+    try{ onHum({target:{value: await humChr.readValue()}}); }catch(_){}
+    state[side].live=true; state[side].dev=device; state[side].connecting=false;
+    setStatus(side,'Live - '+(device.name||'gadget')+' streaming over BLE','live');
+    device.addEventListener('gattserverdisconnected',function(){
+      state[side].live=false; state[side].dev=null; state[side].connecting=false;
+      setStatus(side,'Disconnected.','err');
+      connBtn.disabled=false; disBtn.disabled=true;
+    });
+    connBtn.disabled=true; disBtn.disabled=false;
+  } catch(err){
+    state[side].connecting=false;
+    try{ if(device && device.gatt && device.gatt.connected) device.gatt.disconnect(); }catch(_){}
+    var msg=err.message||String(err);
+    if(err.name==='NotFoundError' || /cancelled|cancel/i.test(msg)){
+      setStatus(side,'No gadget selected. Click Connect again and PRESS THE BUTTON on the gadget while the chooser is open - it advertises slowly and needs the press to appear.','err');
+    } else if(err.name==='SecurityError' || /permission|globally disabled/i.test(msg)){
+      setStatus(side,'Bluetooth blocked. Allow Edge/Chrome to use Bluetooth (Windows: Settings > Privacy > Bluetooth; macOS: System Settings > Privacy & Security > Bluetooth), then reload. '+msg,'err');
+    } else {
+      setStatus(side,'Connect failed: '+msg,'err');
+    }
+    if(!state[side].live) connBtn.disabled=false;
+  }
+}
+function disconnectGadget(side){
+  try{ if(state[side].abort) state[side].abort.abort(); }catch(_){}   // stop watching the broadcast
+  try{ var d=state[side].dev; if(d && d.gatt && d.gatt.connected) d.gatt.disconnect(); }catch(_){}
+  state[side].abort=null; state[side].live=false; state[side].dev=null; state[side].connecting=false;
+  setStatus(side,'Manual mode.');
+  $(side==='L'?'connL':'connR').disabled=false;
+  $(side==='L'?'disL':'disR').disabled=true;
+}
+$('connL').addEventListener('click',function(){ connectGadget('L'); });
+$('connR').addEventListener('click',function(){ connectGadget('R'); });
+$('disL').addEventListener('click', function(){ disconnectGadget('L'); });
+$('disR').addEventListener('click', function(){ disconnectGadget('R'); });
+$('dismissNote').addEventListener('click',function(){ $('bleNote').classList.add('hidden'); });
+
+// ---- Live trend: dew-point convergence over time ----
+var trend=[], TREND_MAX=300; // ~5 min at 1 s
+function sampleTrend(){
+  trend.push({t:Date.now(), tdL:dewPoint(state.L.T,state.L.RH), tdR:dewPoint(state.R.T,state.R.RH)});
+  if(trend.length>TREND_MAX) trend.shift();
+  drawTrend();
+}
+function drawTrend(){
+  var svg=$('trendSvg'); if(!svg) return;
+  var W=svg.clientWidth||900, H=200, padL=40, padR=12, padT=10, padB=20;
+  svg.setAttribute('viewBox','0 0 '+W+' '+H);
+  if(trend.length<2){ svg.innerHTML='<text x="'+(W/2)+'" y="'+(H/2)+'" text-anchor="middle" fill="#8b949e" font-size="12" font-family="sans-serif">Collecting data... connect both gadgets (or move the sliders)</text>'; return; }
+  var vals=[]; trend.forEach(function(p){ vals.push(p.tdL,p.tdR); });
+  var ymin=Math.min.apply(null,vals), ymax=Math.max.apply(null,vals);
+  var yp=Math.max((ymax-ymin)*0.15,0.3); ymin-=yp; ymax+=yp;
+  var t0=trend[0].t, t1=trend[trend.length-1].t, span=Math.max(t1-t0,1000);
+  var xOf=function(t){ return padL+((t-t0)/span)*(W-padL-padR); };
+  var yOf=function(v){ return padT+(1-(v-ymin)/(ymax-ymin))*(H-padT-padB); };
+  var s='';
+  [ymax,(ymin+ymax)/2,ymin].forEach(function(v){
+    var y=yOf(v);
+    s+='<line x1="'+padL+'" x2="'+(W-padR)+'" y1="'+y.toFixed(1)+'" y2="'+y.toFixed(1)+'" stroke="#2a323d"/>';
+    s+='<text x="'+(padL-5)+'" y="'+(y+3).toFixed(1)+'" text-anchor="end" fill="#8b949e" font-size="9" font-family="Consolas,monospace">'+v.toFixed(1)+'</text>';
+  });
+  s+='<text x="'+padL+'" y="'+(H-5)+'" fill="#8b949e" font-size="9" font-family="sans-serif">-'+Math.round((t1-t0)/1000)+'s</text>';
+  s+='<text x="'+(W-padR)+'" y="'+(H-5)+'" text-anchor="end" fill="#8b949e" font-size="9" font-family="sans-serif">now</text>';
+  var poly=function(key,color){
+    var pts=trend.map(function(p){ return xOf(p.t).toFixed(1)+','+yOf(p[key]).toFixed(1); }).join(' ');
+    return '<polyline points="'+pts+'" fill="none" stroke="'+color+'" stroke-width="1.8"/>';
+  };
+  s+=poly('tdL','#79c0ff')+poly('tdR','#e3b341');
+  svg.innerHTML=s;
+  drawTrendStats();
+}
+function drawTrendStats(){
+  var el=$('trendStats'); if(!el||trend.length<1) return;
+  var n=trend.length, last=trend[n-1], gapNow=last.tdL-last.tdR;
+  var k=Math.min(60,n), recent=trend.slice(n-k), gaps=recent.map(function(p){ return p.tdL-p.tdR; });
+  var mean=gaps.reduce(function(a,b){ return a+b; },0)/k;
+  var sd=Math.sqrt(gaps.reduce(function(a,b){ return a+(b-mean)*(b-mean); },0)/k);
+  var rhEq=Math.abs(rhAtT(last.tdL,100,state.R.T)-rhAtT(last.tdR,100,state.R.T));
+  el.innerHTML=
+    '<span class="sw" style="background:#79c0ff"></span>SHT43 &nbsp; <span class="sw" style="background:#e3b341"></span>SHT40 dew point'+
+    ' &nbsp;&middot;&nbsp; gap now <b>'+fmt(gapNow,2)+' &deg;C</b>'+
+    ' &nbsp;|&nbsp; last '+k+'s <b>'+fmt(mean,2)+' &plusmn; '+fmt(sd,2)+' &deg;C</b> (&sigma; &asymp; noise)'+
+    ' &nbsp;|&nbsp; &asymp; <b>'+fmt(rhEq,1)+' %RH</b> true difference';
+}
+var tc=$('trendClear'); if(tc) tc.addEventListener('click',function(){ trend=[]; drawTrend(); });
+window.addEventListener('resize',drawTrend);
+setInterval(sampleTrend,1000);
+
+syncSliders(); render();
+window.addEventListener('resize',render);
+</script>
+</body>
+</html>
